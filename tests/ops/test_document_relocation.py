@@ -50,14 +50,12 @@ def test_relocation_preserves_receipts_current_identity_and_source_location(tmp_
         resolve_recorded_path(target, tips["general-cv"]["source"]["path"])
         == target / "working/shared/CV edited.docx"
     )
-    assert (
-        next(
-            item
-            for item in inspect_documents(root=target)["items"]
-            if item["location"] == "current"
-        )["state"]
-        == "current"
+    current = next(
+        item for item in inspect_documents(root=target)["items"] if item["location"] == "current"
     )
+    assert current["state"] == "current"
+    assert current["source_locations"]["path"] == str(target / "working/shared/CV edited.docx")
+    assert current["source"]["path"].startswith(str(old))
 
 
 def test_relocation_rejects_stale_artifacts_and_wrong_review_without_writing(tmp_path):

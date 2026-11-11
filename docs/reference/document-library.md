@@ -178,7 +178,9 @@ Only internal directory mappings beneath `working/` are supported; current,
 archive, and receipt-relative paths remain stable. Do not edit historical plans
 or recompute promotion receipt hashes to accommodate a move.
 
-Inventory continues to report original source paths as historical evidence.
+Inventory keeps original source paths under `source` as historical evidence;
+`source_locations` separately exposes mapped current path, configuration, and
+run locators. Relocation changes location, not the identity of an authored source.
 Promotion validation accepts a prior root only for exact receipt bytes explicitly
 bound by the location record. Run retention resolves recorded paths through its
 declared mappings, so a relocated promoted run remains protected. Future

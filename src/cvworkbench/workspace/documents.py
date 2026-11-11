@@ -1,4 +1,13 @@
-"""Inspect ordinary career files without requiring a native document project."""
+"""
+--------------------------------------------------------------------------------
+cv-workbench
+<repo-root>/src/cvworkbench/workspace/documents.py
+
+Inspects private documents and current locators independently of historical evidence.
+
+Module Author(s): Eric J. South
+--------------------------------------------------------------------------------
+"""
 
 from __future__ import annotations
 
@@ -15,6 +24,7 @@ from cvworkbench.config import (
     resolve_themes_dir,
     resolve_var_root,
 )
+from cvworkbench.ops.documents.location import resolve_recorded_path
 from cvworkbench.ops.documents.records import DocumentError, load_receipts
 from cvworkbench.variants import load_variants_from_config
 from cvworkbench.workspace.commands import command_prefix
@@ -143,6 +153,11 @@ def inspect_documents(
                     else ("current" if item["sha256"] == artifact["sha256"] else "modified"),
                     "document": tip["document"],
                     "source": tip["source"],
+                    "source_locations": {
+                        key: str(resolve_recorded_path(root, tip["source"][key]))
+                        for key in ("path", "configuration", "run_path")
+                        if tip["source"].get(key) is not None
+                    },
                     "receipt": str(root / tip["receipt_path"]),
                 }
             )
