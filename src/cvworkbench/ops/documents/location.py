@@ -73,8 +73,15 @@ class LocationPlan(Model):
                 raise ValueError("Relocated paths must remain beneath the target library")
         for relative in [*self.receipts, *self.artifacts]:
             path = Path(relative)
-            if path.is_absolute() or str(path) != relative or ".." in path.parts:
-                raise ValueError("Relocation entries require canonical relative paths")
+            if (
+                path.is_absolute()
+                or str(path) != relative
+                or ".." in path.parts
+                or len(path.parts) < 2
+            ):
+                raise ValueError(
+                    "Relocation entries must name files beneath canonical relative areas"
+                )
         if any(not name.startswith("records/promotions/") for name in self.receipts):
             raise ValueError("Relocation receipt entries must identify promotion records")
         if any(Path(name).parts[0] not in {"current", "archive"} for name in self.artifacts):

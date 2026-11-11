@@ -166,3 +166,15 @@ def test_relocated_promoted_run_remains_protected_from_cleanup(tmp_path):
     moved_config = target / args["config_path"].relative_to(old)
     references = promotion_run_references(read_config(moved_config))
     assert target / args["run_path"].relative_to(old) in references
+
+
+@pytest.mark.parametrize("relative", [".", "current", "records/promotions"])
+def test_location_entries_must_name_files_before_any_write(tmp_path, relative):
+    from cvworkbench.ops.documents.location import LocationPlan
+    from cvworkbench.ops.documents.relocation import plan_relocation
+
+    old, _, _ = library(tmp_path)
+    value = plan_relocation(root=old, target=tmp_path / "new").model_dump()
+    value["artifacts"] = {relative: "0" * 64}
+    with pytest.raises(ValueError):
+        LocationPlan.model_validate(value)
