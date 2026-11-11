@@ -1,4 +1,13 @@
-"""Adapt local library inspection and explicit document promotion."""
+"""
+--------------------------------------------------------------------------------
+cv-workbench
+<repo-root>/src/cvworkbench/cli/commands/library.py
+
+Adapts explicit library inspection, reviewed promotion, and location registration.
+
+Module Author(s): Eric J. South
+--------------------------------------------------------------------------------
+"""
 
 from __future__ import annotations
 
@@ -11,12 +20,84 @@ import typer
 from cvworkbench.cli.helpers import configure_output_mode
 from cvworkbench.cli.output import print_summary
 from cvworkbench.config import resolve_documents_root
+from cvworkbench.ops.documents.location import LocationPlan
 from cvworkbench.ops.documents.promotion import apply_promotion, plan_promotion
-from cvworkbench.ops.documents.records import DocumentError
+from cvworkbench.ops.documents.records import DocumentError, read_json, regular_path
+from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
 from cvworkbench.storage import AtomicWriteError
 from cvworkbench.workspace.documents import inspect_documents
 
 documents_app = typer.Typer(no_args_is_help=True)
+
+
+@documents_app.command("relocation")
+def documents_relocation(
+    root: Annotated[
+        Path, typer.Option("--root", help="Old library for preview; moved library for registration")
+    ],
+    target: Annotated[
+        Path | None, typer.Option("--target", help="Absent destination for preview")
+    ] = None,
+    path_move: Annotated[
+        list[str] | None,
+        typer.Option("--path-move", help="Explicit working/old=working/new directory mapping"),
+    ] = None,
+    plan_file: Annotated[
+        Path | None,
+        typer.Option("--plan", help="Saved JSON preview output after the caller moves files"),
+    ] = None,
+    apply: Annotated[bool, typer.Option("--apply")] = False,
+    reviewed_sha256: Annotated[str | None, typer.Option("--reviewed-sha256")] = None,
+    plain: Annotated[bool, typer.Option("--plain")] = False,
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Preview a location binding or register an exact, separately performed move."""
+    configure_output_mode(plain, json_output)
+    try:
+        if plan_file is None:
+            if target is None or apply or reviewed_sha256 is not None:
+                raise DocumentError(
+                    "Preview requires --target; registration requires --plan, --apply and --reviewed-sha256"
+                )
+            pairs = [value.split("=", 1) for value in (path_move or [])]
+            if any(len(pair) != 2 for pair in pairs) or len({pair[0] for pair in pairs}) != len(
+                pairs
+            ):
+                raise DocumentError("Path moves require distinct old=new directory pairs")
+            plan = plan_relocation(root=root, target=target, path_moves=dict(pairs))
+            location = None
+        else:
+            if target is not None or path_move or not apply or reviewed_sha256 is None:
+                raise DocumentError(
+                    "Registration requires --plan, --apply and --reviewed-sha256 without new target/path mappings"
+                )
+            preview = read_json(regular_path(plan_file).read_bytes())
+            plan = LocationPlan.model_validate(preview.get("plan"))
+            if preview.get("plan_sha256") != plan.sha256:
+                raise DocumentError("Saved relocation preview differs from its hash")
+            location = apply_relocation(plan, root=root, reviewed_sha256=reviewed_sha256)
+        result = {
+            "schema_version": 1,
+            "command": "documents.relocation",
+            "status": "registered" if location else "planned",
+            "plan_sha256": plan.sha256,
+            "plan": plan.model_dump(),
+            "location_record": str(location) if location else None,
+        }
+    except (OSError, ValueError, AtomicWriteError) as exc:
+        typer.echo(f"ERROR: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if json_output:
+        typer.echo(json.dumps(result, indent=2))
+    else:
+        print_summary(
+            "documents.relocation",
+            [
+                ("status", result["status"]),
+                ("plan_sha256", plan.sha256),
+                ("target", plan.target_root),
+            ],
+        )
 
 
 @documents_app.command("list")

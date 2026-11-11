@@ -1,4 +1,13 @@
-"""Private document identities, explicit promotion requests, and receipt chains."""
+"""
+--------------------------------------------------------------------------------
+cv-workbench
+<repo-root>/src/cvworkbench/ops/documents/records.py
+
+Validates private document identities, promotion requests, and immutable receipt chains.
+
+Module Author(s): Eric J. South
+--------------------------------------------------------------------------------
+"""
 
 from __future__ import annotations
 
@@ -166,6 +175,13 @@ def library_path(root: Path, value: str, area: str) -> Path:
 
 def load_receipts(root: Path) -> tuple[dict[str, dict], dict[str, bytes]]:
     """Return one unambiguous chain tip per identity; never select by mtime."""
+    from cvworkbench.ops.documents.location import load_location
+
+    return validate_receipts(root, load_location(root))
+
+
+def validate_receipts(root: Path, location) -> tuple[dict[str, dict], dict[str, bytes]]:
+    """Validate chain bytes against an explicitly captured location record."""
     store = root / "records/promotions"
     if store.is_symlink():
         raise DocumentError("Promotion store cannot be a symlink")
@@ -177,10 +193,20 @@ def load_receipts(root: Path) -> tuple[dict[str, dict], dict[str, bytes]]:
             receipt = Receipt.model_validate(raw)
             record = receipt.plan.model_dump()
             identity = receipt.plan.document
+            relocated = (
+                location.plan.receipts.get(str(path.relative_to(root))) if location else None
+            )
             if (
                 receipt.plan_sha256 != path.stem
                 or identity.id != path.parent.name
-                or record["root"] != str(root)
+                or (
+                    record["root"] != str(root)
+                    and not (
+                        relocated is not None
+                        and relocated.root == record["root"]
+                        and relocated.sha256 == digest(content)
+                    )
+                )
             ):
                 raise ValueError
             if digest(encode(record)) != receipt.plan_sha256:

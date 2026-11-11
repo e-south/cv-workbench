@@ -147,6 +147,46 @@ reports the retained recovery paths. This is not a distributed transaction with
 editors, cloud sync clients, or another computer, nor a guarantee against power loss. Avoid
 simultaneous editing while applying; inspect any reported recovery paths before retrying.
 
+## Relocate an existing library
+
+Preview an explicit relocation before moving the private files:
+
+```sh
+cvw documents relocation --root /path/to/old-library --target /path/to/new-library --path-move working/general=working/shared --json > /path/to/relocation-plan.json
+```
+
+Inspect the source/target, receipt hashes, artifact hashes, and optional directory
+mappings. The target must be absent. The caller then moves the complete library,
+performs the declared internal directory renames, updates active configuration
+and review associations through their owning contracts, and verifies its complete
+file inventory. This command does not move files, renew publication review,
+promote artifacts, or publish anything.
+
+Register the exact completed move using the inspected preview:
+
+```sh
+cvw documents relocation --root /path/to/new-library --plan /path/to/relocation-plan.json --apply --reviewed-sha256 <inspected-plan-sha256> --json
+cvw documents list --root /path/to/new-library --json
+```
+
+Registration requires the old root to be absent, unchanged promotion receipts,
+matching current/archived artifact hashes, and all planned destination directories.
+It uses the promotion lock and writes `records/library-location.json` through the
+recoverable replacement boundary. A previous location record is retained beneath
+`records/relocations/`. Repeat registration of the same valid plan is idempotent.
+Only internal directory mappings beneath `working/` are supported; current,
+archive, and receipt-relative paths remain stable. Do not edit historical plans
+or recompute promotion receipt hashes to accommodate a move.
+
+Inventory continues to report original source paths as historical evidence.
+Promotion validation accepts a prior root only for exact receipt bytes explicitly
+bound by the location record. Run retention resolves recorded paths through its
+declared mappings, so a relocated promoted run remains protected. Future
+promotions use the new root and continue the original predecessor chain.
+This is an explicit, verified provenance migration, not a filesystem alias or
+automatic search for missing files. New native review and publication locations
+still require their independent source/currentness contracts.
+
 ## Ownership and checks
 
 - `workspace/documents.py`: bounded, read-only inventory and context routing.
@@ -154,6 +194,8 @@ simultaneous editing while applying; inspect any reported recovery paths before 
 - `ops/documents/sources.py`: authored/native/publication evidence adapters.
 - `ops/documents/promotion.py`: plan, conflict checks, archival, and commit.
 - `ops/documents/retention.py`: exact source-run references for cleanup.
+- `ops/documents/location.py`: validated historical-to-current location bindings.
+- `ops/documents/relocation.py`: reviewed location planning and registration.
 - `inputs/native_run.py`: shared native build attestation.
 - `cli/commands/library.py`: command parsing and local presentation.
 
