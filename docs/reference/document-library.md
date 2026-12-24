@@ -178,16 +178,17 @@ Only internal directory mappings beneath `working/` are supported; current,
 archive, and receipt-relative paths remain stable. Do not edit historical plans
 or recompute promotion receipt hashes to accommodate a move.
 
-Inventory keeps original source paths under `source` as historical evidence;
-`source_locations` separately exposes mapped current path, configuration, and
-run locators. Relocation changes location, not the identity of an authored source.
+Inventory keeps the original paths under `source`. To compute `source_locations`
+and protect native runs during cleanup, the workbench follows the verified moves
+that included each promotion receipt. Each move records its own directory changes.
+For example, if a library returns to an old root, a newly created document in a
+reused folder keeps its own path. The original document still follows the earlier
+rename. Keep the archived location records with the library. A missing or altered
+predecessor blocks cleanup and further relocation until the history is restored.
+
 Promotion validation accepts a prior root only for exact receipt bytes explicitly
-bound by the location record. Run retention resolves recorded paths through its
-declared mappings, so a relocated promoted run remains protected. Future
-promotions use the new root and continue the original predecessor chain.
-This is an explicit, verified provenance migration, not a filesystem alias or
-automatic search for missing files. New native review and publication locations
-still require their independent source/currentness contracts.
+bound by the location record. New native review and publication locations still
+require their independent source and currentness checks.
 
 ## Ownership and checks
 

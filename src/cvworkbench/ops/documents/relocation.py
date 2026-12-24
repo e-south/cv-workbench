@@ -17,8 +17,7 @@ from cvworkbench.ops.documents.location import (
     LocationPlan,
     LocationRecord,
     ReceiptLocation,
-    load_location,
-    project_path,
+    load_history,
 )
 from cvworkbench.ops.documents.locking import promotion_lock
 from cvworkbench.ops.documents.records import (
@@ -63,11 +62,6 @@ def plan_relocation(
         ):
             raise DocumentError("Internal relocation paths must be distinct and must not overlap")
     tips, contents = load_receipts(root)
-    previous = load_location(root)
-    if previous:
-        moves.update(
-            {old: str(project_path(new, moves)) for old, new in previous.plan.path_moves.items()}
-        )
     artifacts = {}
     for tip in tips.values():
         for item in tip["files"]:
@@ -117,6 +111,8 @@ def apply_relocation(plan: LocationPlan, *, root: Path, reviewed_sha256: str) ->
                 return path
         if (digest(before) if before else None) != plan.previous_location_sha256:
             raise DocumentError("Previous location record changed after relocation planning")
+        if before:
+            load_history(root, expected_root=Path(plan.source_root))
         actual = {
             str(item.relative_to(root)): digest(regular_path(item).read_bytes())
             for item in (root / "records/promotions").glob("*/*.json")

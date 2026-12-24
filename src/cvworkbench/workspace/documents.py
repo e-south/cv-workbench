@@ -25,7 +25,7 @@ from cvworkbench.config import (
     resolve_var_root,
 )
 from cvworkbench.ops.documents.location import resolve_recorded_path
-from cvworkbench.ops.documents.records import DocumentError, load_receipts
+from cvworkbench.ops.documents.records import DocumentError, load_receipts_with_history
 from cvworkbench.variants import load_variants_from_config
 from cvworkbench.workspace.commands import command_prefix
 
@@ -127,7 +127,7 @@ def inspect_documents(
             }
         )
     try:
-        tips, _ = load_receipts(root)
+        tips, _, history = load_receipts_with_history(root)
     except DocumentError as exc:
         tips = {}
         issues.append(str(exc))
@@ -154,7 +154,9 @@ def inspect_documents(
                     "document": tip["document"],
                     "source": tip["source"],
                     "source_locations": {
-                        key: str(resolve_recorded_path(root, tip["source"][key]))
+                        key: str(
+                            resolve_recorded_path(history, tip["receipt_path"], tip["source"][key])
+                        )
                         for key in ("path", "configuration", "run_path")
                         if tip["source"].get(key) is not None
                     },

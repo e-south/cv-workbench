@@ -175,9 +175,17 @@ def library_path(root: Path, value: str, area: str) -> Path:
 
 def load_receipts(root: Path) -> tuple[dict[str, dict], dict[str, bytes]]:
     """Return one unambiguous chain tip per identity; never select by mtime."""
-    from cvworkbench.ops.documents.location import load_location
+    tips, contents, _ = load_receipts_with_history(root)
+    return tips, contents
 
-    return validate_receipts(root, load_location(root))
+
+def load_receipts_with_history(root: Path):
+    """Use the same verified history for receipt validation and source lookup."""
+    from cvworkbench.ops.documents.location import load_history
+
+    history = load_history(root)
+    tips, contents = validate_receipts(root, history[-1] if history else None)
+    return tips, contents, history
 
 
 def validate_receipts(root: Path, location) -> tuple[dict[str, dict], dict[str, bytes]]:

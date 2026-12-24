@@ -29,7 +29,7 @@ def library(tmp_path):
 
 
 def test_relocation_preserves_receipts_current_identity_and_source_location(tmp_path):
-    from cvworkbench.ops.documents.location import resolve_recorded_path
+    from cvworkbench.ops.documents.location import load_history, resolve_recorded_path
     from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
 
     old, receipt, original = library(tmp_path)
@@ -47,7 +47,9 @@ def test_relocation_preserves_receipts_current_identity_and_source_location(tmp_
     tips, _ = load_receipts(target)
     assert tips["general-cv"]["root"] == str(old)
     assert (
-        resolve_recorded_path(target, tips["general-cv"]["source"]["path"])
+        resolve_recorded_path(
+            load_history(target), str(receipt), tips["general-cv"]["source"]["path"]
+        )
         == target / "working/shared/CV edited.docx"
     )
     current = next(
@@ -91,7 +93,7 @@ def test_location_cannot_authorize_an_unreviewed_foreign_receipt(tmp_path):
 
 
 def test_second_relocation_preserves_prior_path_projection(tmp_path):
-    from cvworkbench.ops.documents.location import resolve_recorded_path
+    from cvworkbench.ops.documents.location import load_history, resolve_recorded_path
     from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
 
     old, receipt, original = library(tmp_path)
@@ -104,7 +106,9 @@ def test_second_relocation_preserves_prior_path_projection(tmp_path):
     apply_relocation(second, root=target, reviewed_sha256=second.sha256)
     assert (target / receipt).read_bytes() == original
     tips, _ = load_receipts(target)
-    assert resolve_recorded_path(target, tips["general-cv"]["source"]["path"]).is_file()
+    assert resolve_recorded_path(
+        load_history(target), str(receipt), tips["general-cv"]["source"]["path"]
+    ).is_file()
     assert len(list((target / "records/relocations").glob("*.json"))) == 1
 
 
@@ -123,15 +127,11 @@ def test_inconsistent_receipt_root_is_rejected_before_location_write(tmp_path):
     assert not (target / "records/library-location.json").exists()
 
 
-def test_relocated_promoted_run_remains_protected_from_cleanup(tmp_path):
-    from cvworkbench.config import read_config
-    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
-    from cvworkbench.ops.documents.retention import promotion_run_references
+def promote_native(root, workspace):
     from tests.ops.publication.test_native import native_workspace
 
-    old, target = tmp_path / "old", tmp_path / "new"
-    args = native_workspace(old)
-    request = old / "promotion.json"
+    args = native_workspace(workspace)
+    request = root / "promotion.json"
     request.write_text(
         json.dumps(
             {
@@ -155,8 +155,18 @@ def test_relocated_promoted_run_remains_protected_from_cleanup(tmp_path):
             }
         )
     )
-    promotion = plan_promotion(request_path=request, root=old)
+    promotion = plan_promotion(request_path=request, root=root)
     apply_promotion(promotion, reviewed_sha256=promotion.sha256)
+    return args
+
+
+def test_relocated_promoted_run_remains_protected_from_cleanup(tmp_path):
+    from cvworkbench.config import read_config
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+    from cvworkbench.ops.documents.retention import promotion_run_references
+
+    old, target = tmp_path / "old", tmp_path / "new"
+    args = promote_native(old, old)
     args["config_path"].write_text(args["config_path"].read_text() + "\ndocuments:\n  root: ..\n")
     plan = plan_relocation(root=old, target=target)
     old.rename(target)
@@ -164,6 +174,80 @@ def test_relocated_promoted_run_remains_protected_from_cleanup(tmp_path):
     moved_config = target / args["config_path"].relative_to(old)
     references = promotion_run_references(read_config(moved_config))
     assert target / args["run_path"].relative_to(old) in references
+
+
+def relocate(root, target, moves=None):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    plan = plan_relocation(root=root, target=target, path_moves=moves)
+    root.rename(target)
+    for old, new in (moves or {}).items():
+        (target / old).rename(target / new)
+    apply_relocation(plan, root=target, reviewed_sha256=plan.sha256)
+
+
+@pytest.mark.parametrize("move_again", [False, True])
+def test_reusing_a_source_path_does_not_redirect_a_new_promoted_run(tmp_path, move_again):
+    from cvworkbench.ops.documents.retention import promotion_run_references
+
+    root, receipt, original = library(tmp_path)
+    middle = tmp_path / "middle"
+    reused = "working/Unusual application name"
+    relocate(root, middle, {reused: "working/shared"})
+    relocate(middle, root)
+    args = promote_native(root, root / reused)
+    relative_run = args["run_path"].relative_to(root)
+    config = args["config_path"]
+    config.write_text(config.read_text() + f"\ndocuments:\n  root: {root}\n")
+    if move_again:
+        target = tmp_path / "final"
+        relocate(root, target)
+        config = target / config.relative_to(root)
+        config.write_text(config.read_text().replace(str(root), str(target)))
+        root = target
+    current = {
+        item["document"]["id"]: item["source_locations"]
+        for item in inspect_documents(root=root)["items"]
+        if item["location"] == "current"
+    }
+    assert (root / receipt).read_bytes() == original
+    assert current["general-cv"]["path"] == str(root / "working/shared/CV edited.docx")
+    assert set(promotion_run_references(config)) == {root / relative_run}
+    assert current["native-cv"]["run_path"] == str(root / relative_run)
+
+
+def test_changed_relocation_history_stops_run_retention(tmp_path):
+    from cvworkbench.ops.documents.retention import promotion_run_references
+
+    old, middle, target = tmp_path / "old", tmp_path / "middle", tmp_path / "final"
+    args = promote_native(old, old)
+    config = args["config_path"]
+    config.write_text(config.read_text() + "\ndocuments:\n  root: ..\n")
+    relocate(old, middle)
+    relocate(middle, target)
+    (prior,) = (target / "records/relocations").glob("*.json")
+    prior.write_bytes(prior.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="location"):
+        promotion_run_references(target / config.relative_to(old))
+
+
+def test_missing_history_blocks_registration_before_writing(tmp_path):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    root, _, _ = library(tmp_path)
+    middle, target = tmp_path / "middle", tmp_path / "target"
+    relocate(root, middle)
+    relocate(middle, root)
+    plan = plan_relocation(root=root, target=target)
+    root.rename(target)
+    location = target / "records/library-location.json"
+    before = location.read_bytes()
+    (prior,) = (target / "records/relocations").glob("*.json")
+    prior.unlink()
+    with pytest.raises(ValueError, match="location"):
+        apply_relocation(plan, root=target, reviewed_sha256=plan.sha256)
+    assert location.read_bytes() == before
+    assert not list(prior.parent.iterdir())
 
 
 @pytest.mark.parametrize("relative", [".", "current", "records/promotions"])

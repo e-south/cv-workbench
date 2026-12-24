@@ -100,20 +100,39 @@ class LocationRecord(Model):
     applied_at: Text
 
 
-def load_location(root: Path) -> LocationRecord | None:
+def load_history(root: Path, *, expected_root: Path | None = None) -> tuple[LocationRecord, ...]:
+    """Return validated moves in chronological order, including archived predecessors."""
     path = regular_path(root / LOCATION, missing=True)
     if not path.exists():
-        return None
+        return ()
+    history: list[LocationRecord] = []
+    target = str(expected_root or root)
+    content = path.read_bytes()
     try:
-        record = LocationRecord.model_validate(read_json(path.read_bytes()))
-        if record.plan.sha256 != record.plan_sha256 or record.plan.target_root != str(root):
-            raise ValueError("Location record identity differs")
-        for relative, expected in record.plan.receipts.items():
-            if digest(regular_path(root / relative).read_bytes()) != expected.sha256:
-                raise ValueError("Relocated receipt changed")
+        while True:
+            record = LocationRecord.model_validate(read_json(content))
+            plan = record.plan
+            if plan.sha256 != record.plan_sha256 or plan.target_root != target:
+                raise ValueError("Location record identity differs")
+            for relative, expected in plan.receipts.items():
+                if history:
+                    if history[-1].plan.receipts.get(relative) != expected:
+                        raise ValueError("Relocated receipt history differs")
+                elif digest(regular_path(root / relative).read_bytes()) != expected.sha256:
+                    raise ValueError("Relocated receipt changed")
+            history.append(record)
+            previous = plan.previous_location_sha256
+            if previous is None:
+                break
+            content = regular_path(root / f"records/relocations/{previous}.json").read_bytes()
+            if digest(content) != previous:
+                raise ValueError("Archived location record changed")
+            target = plan.source_root
     except (ValueError, KeyError, TypeError) as exc:
-        raise DocumentError("Invalid library location record or changed relocated receipt") from exc
-    return record
+        raise DocumentError(
+            "Invalid library location history or changed relocated receipt"
+        ) from exc
+    return tuple(reversed(history))
 
 
 def project_path(value: str, moves: dict[str, str]) -> Path:
@@ -124,10 +143,13 @@ def project_path(value: str, moves: dict[str, str]) -> Path:
     return path
 
 
-def resolve_recorded_path(root: Path, value: str) -> Path:
-    location = load_location(root)
-    return (
-        project_path(value, location.plan.path_moves).resolve()
-        if location
-        else Path(value).resolve()
-    )
+def resolve_recorded_path(
+    history: tuple[LocationRecord, ...], receipt_path: str, value: str
+) -> Path:
+    """A reused directory can refer to different sources in different receipts."""
+    path = Path(value)
+    for record in history:
+        plan = record.plan
+        if receipt_path in plan.receipts and path.is_relative_to(plan.source_root):
+            path = project_path(str(path), plan.path_moves)
+    return path.resolve()
