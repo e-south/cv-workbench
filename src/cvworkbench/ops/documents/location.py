@@ -35,6 +35,26 @@ def absolute(value: str) -> str:
     return value
 
 
+def validate_moves(source: Path, target: Path, moves: dict[str, str]) -> None:
+    """Apply the same directory constraints to previews and saved plans."""
+    if moves.get(str(source)) != str(target):
+        raise ValueError("Relocation requires the exact source-to-target root mapping")
+    for root, entries in ((source, moves.keys()), (target, moves.values())):
+        internal = []
+        for value in entries:
+            path = Path(absolute(value))
+            if path == root:
+                continue
+            if root / "working" not in path.parents:
+                raise ValueError("Internal relocation must stay beneath working")
+            internal.append(path)
+        if len(internal) != len(moves) - 1 or len(set(internal)) != len(internal):
+            raise ValueError("Internal relocation paths must be distinct")
+        paths = set(internal)
+        if any(paths.intersection(path.parents) for path in paths):
+            raise ValueError("Internal relocation paths must not overlap")
+
+
 class ReceiptLocation(Model):
     sha256: Digest
     root: Text
@@ -66,11 +86,7 @@ class LocationPlan(Model):
         source = Path(self.source_root)
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise ValueError("Relocation roots must be distinct and must not contain each other")
-        for old, new in self.path_moves.items():
-            absolute(old)
-            absolute(new)
-            if not Path(new).is_relative_to(target):
-                raise ValueError("Relocated paths must remain beneath the target library")
+        validate_moves(source, target, self.path_moves)
         for relative in [*self.receipts, *self.artifacts]:
             path = Path(relative)
             if (

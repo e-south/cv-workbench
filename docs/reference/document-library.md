@@ -171,6 +171,8 @@ cvw documents list --root /path/to/new-library --json
 
 Registration requires the old root to be absent, unchanged promotion receipts,
 matching current/archived artifact hashes, and all planned destination directories.
+It checks the exact old-to-new root mapping and reconstructs the complete list
+of current and archived files from the receipts before accepting the saved plan.
 It uses the promotion lock and writes `records/library-location.json` through the
 recoverable replacement boundary. A previous location record is retained beneath
 `records/relocations/`. Repeat registration of the same valid plan is idempotent.

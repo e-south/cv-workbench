@@ -260,3 +260,83 @@ def test_location_entries_must_name_files_before_any_write(tmp_path, relative):
     value["artifacts"] = {relative: "0" * 64}
     with pytest.raises(ValueError):
         LocationPlan.model_validate(value)
+
+
+@pytest.mark.parametrize("case", ["missing", "redirected", "outside", "overlap"])
+def test_saved_plan_requires_exact_root_and_distinct_working_moves(tmp_path, case):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    old, _, _ = library(tmp_path)
+    target = tmp_path / "new"
+    plan = plan_relocation(root=old, target=target)
+    moves = dict(plan.path_moves)
+    if case == "missing":
+        moves.clear()
+    elif case == "redirected":
+        moves[str(old)] = str(target / "working")
+    elif case == "outside":
+        moves[str(old / "current")] = str(target / "working")
+    else:
+        moves[str(old / "working/a")] = str(target / "working/b")
+        moves[str(old / "working/a/c")] = str(target / "working/d")
+    altered = plan.model_copy(update={"path_moves": moves})
+    old.rename(target)
+    if case == "overlap":
+        for name in ("b", "d"):
+            (target / "working" / name).mkdir()
+    with pytest.raises(ValueError, match="mapping|working|overlap"):
+        apply_relocation(altered, root=target, reviewed_sha256=altered.sha256)
+    assert not (target / "records/library-location.json").exists()
+
+
+@pytest.mark.parametrize("area", ["current", "archive"])
+def test_saved_plan_cannot_omit_promoted_or_archived_files(tmp_path, area):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    old, receipt, original = library(tmp_path)
+    request = manual_request(old, b"new draft")
+    promotion = plan_promotion(request_path=request, root=old)
+    apply_promotion(promotion, reviewed_sha256=promotion.sha256)
+    target = tmp_path / "new"
+    plan = plan_relocation(root=old, target=target)
+    inventory = dict(plan.artifacts)
+    omitted = next(path for path in inventory if path.startswith(f"{area}/"))
+    del inventory[omitted]
+    altered = plan.model_copy(update={"artifacts": inventory})
+    old.rename(target)
+    (target / omitted).unlink()
+    with pytest.raises(ValueError, match="inventory"):
+        apply_relocation(altered, root=target, reviewed_sha256=altered.sha256)
+    assert not (target / "records/library-location.json").exists()
+    assert (target / receipt).read_bytes() == original
+
+
+def test_saved_plan_cannot_claim_an_unrelated_source_root(tmp_path):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    old, _, _ = library(tmp_path)
+    target = tmp_path / "new"
+    plan = plan_relocation(root=old, target=target)
+    foreign = str(tmp_path / "unrelated")
+    altered = plan.model_copy(update={"source_root": foreign, "path_moves": {foreign: str(target)}})
+    old.rename(target)
+    with pytest.raises(ValueError, match="receipt"):
+        apply_relocation(altered, root=target, reviewed_sha256=altered.sha256)
+    assert not (target / "records/library-location.json").exists()
+
+
+def test_complete_archive_inventory_can_be_registered_twice_without_writes(tmp_path):
+    from cvworkbench.ops.documents.relocation import apply_relocation, plan_relocation
+
+    old, _, _ = library(tmp_path)
+    request = manual_request(old, b"updated draft")
+    promotion = plan_promotion(request_path=request, root=old)
+    apply_promotion(promotion, reviewed_sha256=promotion.sha256)
+    target = tmp_path / "new"
+    plan = plan_relocation(root=old, target=target)
+    old.rename(target)
+    location = apply_relocation(plan, root=target, reviewed_sha256=plan.sha256)
+    original = location.read_bytes()
+    assert apply_relocation(plan, root=target, reviewed_sha256=plan.sha256) == location
+    assert location.read_bytes() == original
+    assert not (target / "records/relocations").exists()

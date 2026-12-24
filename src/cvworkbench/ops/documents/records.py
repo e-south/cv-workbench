@@ -188,8 +188,11 @@ def load_receipts_with_history(root: Path):
     return tips, contents, history
 
 
-def validate_receipts(root: Path, location) -> tuple[dict[str, dict], dict[str, bytes]]:
+def validate_receipts(
+    root: Path, location, *, expected_root: Path | None = None
+) -> tuple[dict[str, dict], dict[str, bytes]]:
     """Validate chain bytes against an explicitly captured location record."""
+    recorded_root = str(expected_root or root)
     store = root / "records/promotions"
     if store.is_symlink():
         raise DocumentError("Promotion store cannot be a symlink")
@@ -208,7 +211,7 @@ def validate_receipts(root: Path, location) -> tuple[dict[str, dict], dict[str, 
                 receipt.plan_sha256 != path.stem
                 or identity.id != path.parent.name
                 or (
-                    record["root"] != str(root)
+                    record["root"] != recorded_root
                     and not (
                         relocated is not None
                         and relocated.root == record["root"]

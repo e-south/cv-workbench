@@ -32,6 +32,22 @@ from cvworkbench.ops.documents.records import (
 from cvworkbench.storage import replace_files_atomically
 
 
+def _inventory(
+    tips: dict[str, dict], contents: dict[str, bytes]
+) -> tuple[dict[str, ReceiptLocation], dict[str, str]]:
+    """Derive the complete inventory from verified receipts, never the saved plan."""
+    receipts = {}
+    artifacts = {
+        item["destination"]: item["sha256"] for tip in tips.values() for item in tip["files"]
+    }
+    for relative, content in contents.items():
+        record = read_json(content)
+        receipts[relative] = ReceiptLocation(sha256=digest(content), root=record["plan"]["root"])
+        for item in record["previous_files"]:
+            artifacts[item["archive"]] = item["sha256"]
+    return receipts, artifacts
+
+
 def plan_relocation(
     *, root: Path, target: Path, path_moves: dict[str, str] | None = None
 ) -> LocationPlan:
@@ -54,21 +70,7 @@ def plan_relocation(
                     "Internal relocation must name normalized paths beneath working"
                 )
         moves[str(root / old)] = str(target / new)
-    source_moves = list((path_moves or {}).keys())
-    targets = list((path_moves or {}).values())
-    for entries in [source_moves, targets]:
-        if len(entries) != len(set(entries)) or any(
-            a != b and Path(a).is_relative_to(b) for a in entries for b in entries
-        ):
-            raise DocumentError("Internal relocation paths must be distinct and must not overlap")
-    tips, contents = load_receipts(root)
-    artifacts = {}
-    for tip in tips.values():
-        for item in tip["files"]:
-            artifacts[item["destination"]] = item["sha256"]
-    for content in contents.values():
-        for item in read_json(content)["previous_files"]:
-            artifacts[item["archive"]] = item["sha256"]
+    receipts, artifacts = _inventory(*load_receipts(root))
     for relative, expected in artifacts.items():
         if digest(regular_path(root / relative).read_bytes()) != expected:
             raise DocumentError("Current or archived artifact changed; reconcile before relocation")
@@ -78,12 +80,7 @@ def plan_relocation(
         source_root=str(root),
         target_root=str(target),
         path_moves=moves,
-        receipts={
-            relative: ReceiptLocation(
-                sha256=digest(content), root=read_json(content)["plan"]["root"]
-            )
-            for relative, content in contents.items()
-        },
+        receipts=receipts,
         artifacts=artifacts,
         previous_location_sha256=digest(location_path.read_bytes())
         if location_path.exists()
@@ -97,7 +94,8 @@ def apply_relocation(plan: LocationPlan, *, root: Path, reviewed_sha256: str) ->
     if reviewed_sha256 != plan.sha256:
         raise DocumentError("Relocation does not match the reviewed plan hash")
     root = root.resolve(strict=True)
-    if str(root) != plan.target_root or Path(plan.source_root).exists():
+    source = Path(plan.source_root)
+    if str(root) != plan.target_root or source.exists() or source.is_symlink():
         raise DocumentError(
             "Move the source library to the exact planned target before registering relocation"
         )
@@ -111,15 +109,14 @@ def apply_relocation(plan: LocationPlan, *, root: Path, reviewed_sha256: str) ->
                 return path
         if (digest(before) if before else None) != plan.previous_location_sha256:
             raise DocumentError("Previous location record changed after relocation planning")
-        if before:
-            load_history(root, expected_root=Path(plan.source_root))
-        actual = {
-            str(item.relative_to(root)): digest(regular_path(item).read_bytes())
-            for item in (root / "records/promotions").glob("*/*.json")
-        }
-        if actual != {relative: item.sha256 for relative, item in plan.receipts.items()}:
+        history = load_history(root, expected_root=source)
+        previous = history[-1] if history else None
+        receipts, artifacts = _inventory(*validate_receipts(root, previous, expected_root=source))
+        if receipts != plan.receipts:
             raise DocumentError("Promotion receipts changed after relocation planning")
-        for relative, expected in plan.artifacts.items():
+        if artifacts != plan.artifacts:
+            raise DocumentError("Artifact inventory differs from the promotion receipts")
+        for relative, expected in artifacts.items():
             if digest(regular_path(root / relative).read_bytes()) != expected:
                 raise DocumentError(
                     "Promoted or archived artifacts changed after relocation planning"
@@ -134,7 +131,6 @@ def apply_relocation(plan: LocationPlan, *, root: Path, reviewed_sha256: str) ->
             plan_sha256=plan.sha256,
             applied_at=datetime.now(timezone.utc).isoformat(),
         )
-        validate_receipts(root, record)
         writes, expected_contents = [(path, encode(record.model_dump()))], {path: before}
         if before:
             archived = regular_path(
