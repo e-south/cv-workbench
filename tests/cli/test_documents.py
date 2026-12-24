@@ -1,4 +1,13 @@
-"""Local document discovery and explicit promotion are public, portable commands."""
+"""
+--------------------------------------------------------------------------------
+cv-workbench
+<repo-root>/tests/cli/test_documents.py
+
+Exercises portable library commands with fictional private documents.
+
+Module Author(s): Eric J. South
+--------------------------------------------------------------------------------
+"""
 
 import json
 
@@ -31,6 +40,57 @@ def test_manual_cli_journey_requires_exact_review_and_does_not_expose_contents(
     for output in [listing.output, preview.output, missing.output, result.output]:
         assert "never-print-this-value" not in output
         assert "private-document-content" not in output
+
+
+def test_relocation_cli_previews_then_registers_the_exact_moved_library(tmp_path):
+    from cvworkbench.ops.documents.promotion import apply_promotion, plan_promotion
+
+    old, target = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    request = manual_request(old)
+    promotion = plan_promotion(request_path=request, root=old)
+    apply_promotion(promotion, reviewed_sha256=promotion.sha256)
+    runner = CliRunner()
+    preview = runner.invoke(
+        app, ["documents", "relocation", "--root", str(old), "--target", str(target), "--json"]
+    )
+    assert preview.exit_code == 0, preview.output
+    planned = json.loads(preview.output)
+    plan_file = tmp_path / "relocation.json"
+    plan_file.write_text(preview.output)
+    old.rename(target)
+    missing_review = runner.invoke(
+        app,
+        [
+            "documents",
+            "relocation",
+            "--root",
+            str(target),
+            "--plan",
+            str(plan_file),
+            "--apply",
+            "--json",
+        ],
+    )
+    assert missing_review.exit_code != 0
+    applied = runner.invoke(
+        app,
+        [
+            "documents",
+            "relocation",
+            "--root",
+            str(target),
+            "--plan",
+            str(plan_file),
+            "--apply",
+            "--reviewed-sha256",
+            planned["plan_sha256"],
+            "--json",
+        ],
+    )
+    assert applied.exit_code == 0, applied.output
+    assert json.loads(applied.output)["status"] == "registered"
+    assert runner.invoke(app, ["documents", "list", "--root", str(target), "--json"]).exit_code == 0
 
 
 def test_context_routes_to_library_without_changing_default_workspace(sample_workspace):

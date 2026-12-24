@@ -6,17 +6,18 @@ Primary rule: prefer deterministic CLI artifacts (manifest.json, selection.json,
 
 ## Agent startup context
 
-For private document work, read `local/README.md` if present. It may route to a
-private workspace configuration; use that explicit `--config` for context and
-subsequent commands instead of assuming the repository default owns the document.
+This repository owns CV software. Private career facts and authored documents
+belong to the selected content workspace; the site owns public presentation.
 
-On session start, run:
-- `uv run cvw context --json` (with the routed `--config`, when applicable)
+For software fixes, read the affected module's instructions and run its tests.
+Use `uv run python scripts/verify_repo.py` for the repository gate. A private CV
+or valid document SoT is not a prerequisite for independent software work.
 
-Use the `recipes` block in the context payload to choose commands for any
-user intent. Do not guess paths or commands before reading context. If context
-reports missing or invalid SoT, ask for the correct SoT path or config updates
-before proceeding.
+For document operations, read `local/README.md` if present. Use its explicit
+workspace `--config`, then run `uv run cvw context --json --compact` with that
+configuration. Follow the returned `recipes` and paths for the selected document
+workflow. A missing or invalid SoT blocks that document operation; report the
+missing input while continuing independent read-only or software work.
 
 Strict policy:
 - Local preview only (localhost/127.0.0.1).

@@ -1,4 +1,13 @@
-"""Private document identities, explicit promotion requests, and receipt chains."""
+"""
+--------------------------------------------------------------------------------
+cv-workbench
+<repo-root>/src/cvworkbench/ops/documents/records.py
+
+Validates private document identities, promotion requests, and immutable receipt chains.
+
+Module Author(s): Eric J. South
+--------------------------------------------------------------------------------
+"""
 
 from __future__ import annotations
 
@@ -166,6 +175,24 @@ def library_path(root: Path, value: str, area: str) -> Path:
 
 def load_receipts(root: Path) -> tuple[dict[str, dict], dict[str, bytes]]:
     """Return one unambiguous chain tip per identity; never select by mtime."""
+    tips, contents, _ = load_receipts_with_history(root)
+    return tips, contents
+
+
+def load_receipts_with_history(root: Path):
+    """Use the same verified history for receipt validation and source lookup."""
+    from cvworkbench.ops.documents.location import load_history
+
+    history = load_history(root)
+    tips, contents = validate_receipts(root, history[-1] if history else None)
+    return tips, contents, history
+
+
+def validate_receipts(
+    root: Path, location, *, expected_root: Path | None = None
+) -> tuple[dict[str, dict], dict[str, bytes]]:
+    """Validate chain bytes against an explicitly captured location record."""
+    recorded_root = str(expected_root or root)
     store = root / "records/promotions"
     if store.is_symlink():
         raise DocumentError("Promotion store cannot be a symlink")
@@ -177,10 +204,20 @@ def load_receipts(root: Path) -> tuple[dict[str, dict], dict[str, bytes]]:
             receipt = Receipt.model_validate(raw)
             record = receipt.plan.model_dump()
             identity = receipt.plan.document
+            relocated = (
+                location.plan.receipts.get(str(path.relative_to(root))) if location else None
+            )
             if (
                 receipt.plan_sha256 != path.stem
                 or identity.id != path.parent.name
-                or record["root"] != str(root)
+                or (
+                    record["root"] != recorded_root
+                    and not (
+                        relocated is not None
+                        and relocated.root == record["root"]
+                        and relocated.sha256 == digest(content)
+                    )
+                )
             ):
                 raise ValueError
             if digest(encode(record)) != receipt.plan_sha256:
